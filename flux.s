@@ -1,314 +1,279 @@
-/* flux -- Brainfuck Interpreter. */
+;; flux -- Brainfuck Interpreter.
 
-/*
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
- *
- */
+;; This program is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; This program is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+;; GNU General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-.data
-	.equ TAPE_SIZE, 32000
-	.equ SYS_READ,  0
-	.equ SYS_WRITE, 1
-	.equ SYS_OPEN,  2
-	.equ SYS_CLOSE, 3
-	.equ SYS_FSTAT, 5
-	.equ SYS_MMAP,  9
-.bss
-	.lcomm statbuf, 144
-	.lcomm tmp, 1
+%include "macro.inc"
 
-/* macro definitions */
-.macro NEXT
-	inc %rsi
-	jmp parse
-.endm
+global start
+section .text
 
-.macro EXIT Code
-	mov $60, %rax
-	mov $\Code, %rdi
-	syscall
-.endm
+start:
+	pop rdx                ; pop argc from the stack
 
-.macro check_syscall_error
-	cmp $0, %rax # if %rax < 0 EXIT
-	jl EXIT_FAILURE
-.endm
-/* end macro definitions */
+	cmp rdx, 1             ; jump rdx > 1
+	jg read_file
 
-.global _start
-.text
-_start:
-	pop %rdx # pop argc from the stack
+	jmp exit
 
-	cmp $1, %rdx # if %rdx <= 1
-	jg read_program
+read_file:
+	pop rdi                 ; pop argv[0] from the stack
 
-	mov $512, %rbx # bytes to allocate
-
-	mov $SYS_MMAP, %rax
-	xor %rdi, %rdi # address zero kernel choses
-	mov %rbx, %rsi # length
-	mov $0x03, %rdx # PROT_READ|PROT_WRITE
-	mov $0x22, %r10 # MAP_PRIVATE|MAP_ANONYMOUS
-	mov $-1, %r8 # file discriptor -1 for none
-	xor %r9, %r9 # offset 0
+	mov rax, 2              ; sys_open
+	pop rdi			; pop argv[1] first argument (filepath)
+	mov rsi, 0		; flag
+	mov rdx, 0		; mode
 	syscall
 
-	check_syscall_error
+	mov r15, rax		; save file descriptor returned by sys_open
 
-	movq %rax, %r14 # save memory map returend by mmap
+	xor rbx, rbx		; rbx counter for number of instructions
+	sub rsp, 8              ; allocate 8 bytes
+count_instructions:
+	sys_read rsp, 1, r15	; read one byte from file descriptor
 
-	mov $SYS_READ, %rax
-	mov $0, %rdi	# file discriptor 0 for stdin
-	movq %r14, %rsi # memory map allocated by mmap
-	mov %rbx, %rdx # len
+	mov r12b, [rsp]
+
+	cmp rax, 0
+	jz allocate_instruction_buffer
+
+	cmp r12b, '>'
+	je .found_instruction
+	cmp r12b, '<'
+	je .found_instruction
+	cmp r12b, '+'
+	je .found_instruction
+	cmp r12b, '-'
+	je .found_instruction
+	cmp r12b, '.'
+	je .found_instruction
+	cmp r12b, ','
+	je .found_instruction
+	cmp r12b, '['
+	je .found_instruction
+	cmp r12b, ']'
+	je .found_instruction
+
+	jmp count_instructions
+
+.found_instruction:
+	inc rbx
+	jmp count_instructions
+
+allocate_instruction_buffer:
+	sys_mmap rbx            ; Allocate instruction buffer
+	mov r14, rax		; save instruction buffer
+
+	mov rax, 8		; sys_lseek
+	mov rdi, r15		; file descriptor
+	mov rsi, 0		; offeset 0
+	mov rdx, 0		; SEEK_SET
 	syscall
 
-	check_syscall_error
+read_instruction:
+	sys_read rsp, 1, r15	; read one byte from file descriptor
 
-	jmp alloc_tape
+	mov r12b, [rsp]
 
-read_program:
-	pop %rdi # pop argv[0] from the stack
+	cmp rax, 0
+	jz close_file
 
-	mov $SYS_OPEN, %rax
-	pop %rdi # pop argv[1] first argument
-	mov $0x00, %rsi # flag
-	mov $0x00, %rdx # mode
+	cmp r12b, '>'
+	je .put_in_instruction_buffer
+	cmp r12b, '<'
+	je .put_in_instruction_buffer
+	cmp r12b, '+'
+	je .put_in_instruction_buffer
+	cmp r12b, '-'
+	je .put_in_instruction_buffer
+	cmp r12b, '.'
+	je .put_in_instruction_buffer
+	cmp r12b, ','
+	je .put_in_instruction_buffer
+	cmp r12b, '['
+	je .put_in_instruction_buffer
+	cmp r12b, ']'
+	je .put_in_instruction_buffer
+
+	jmp read_instruction
+
+.put_in_instruction_buffer:
+	mov [r14], r12b		; save byte in instruction buffer
+	inc r14
+	jmp read_instruction
+
+close_file:
+	add rsp, 8		; clean 8 bytes from the stack
+
+	mov rax, 3		; sys_close
+	mov rdi, r15		; file descriptor to close
 	syscall
 
-	check_syscall_error
-
-	mov %rax, %r15 # save file discriptor returned by sys_open
-
-	mov $SYS_FSTAT, %rax
-	mov %r15, %rdi # file discriptor
-	lea statbuf, %rsi
-	syscall
-
-	check_syscall_error
-
-	lea statbuf(%rip), %rax # pointer stat structure
-	movq 48(%rax), %rbx # save file size
-	add $1, %rbx
-
-	# allocate memory the program
-	mov $SYS_MMAP, %rax
-	xor %rdi, %rdi # address zero kernel choses
-	mov %rbx, %rsi # length (file size)
-	mov $0x03, %rdx # PROT_READ|PROT_WRITE
-	mov $0x22, %r10 # MAP_PRIVATE|MAP_ANONYMOUS
-	mov $-1, %r8 # file discriptor -1 for none
-	xor %r9, %r9 # offset 0
-	syscall
-
-	check_syscall_error
-
-	mov %rax, %r14 # save program
-
-	mov $SYS_READ, %rax
-	movq %r15, %rdi # move file descriptor saved in %r15 to %rdi
-	movq %r14, %rsi # read the program in memory map
-	mov %rbx, %rdx # size of allocated bytes
-	syscall
-
-	check_syscall_error
-
-	mov $SYS_CLOSE, %rax
-	mov %r15, %rdi # file descriptor to close
-	syscall
-
-	check_syscall_error
-
-alloc_tape:
-	# allocate memory for tape
-	mov $SYS_MMAP, %rax
-	xor %rdi, %rdi # address zero kernel choses
-	mov $TAPE_SIZE, %rsi # length
-	mov $0x03, %rdx # PROT_READ|PROT_WRITE
-	mov $0x22, %r10 # MAP_PRIVATE|MAP_ANONYMOUS
-	mov $-1, %r8 # file discriptor -1 for none
-	xor %r9, %r9 # offset 0
-	syscall
-
-	check_syscall_error
-
-	movq %rax, %rdx # save the tape pointer to %rdx
-	movq %r14, %rsi # program pointer to %rsi
+allocate_tape:
+	sys_mmap TAPE_SIZE
+	mov rdx, rax            ; pointer to tape
+	sub r14, rbx		; substract size of instruction buffer
+	mov rsi, r14		; pointer to instruction buffer
 
 parse:
-	movb (%rsi), %r12b
+	mov r12b, [rsi]
 
-	cmpb $'>', %r12b
+	cmp r12b, '>'
 	je right
 
-	cmpb $'<', %r12b
+	cmp r12b, '<'
 	je left
 
-	cmpb $'+', %r12b
+	cmp r12b, '+'
 	je increment
 
-	cmpb $'-', %r12b
+	cmp r12b, '-'
 	je decrement
 
-	cmpb $'.', %r12b
+	cmp r12b, '.'
 	je output
 
-	cmpb $',', %r12b
+	cmp r12b, ','
 	je input
 
-	cmpb $'[', %r12b
+	cmp r12b, '['
 	je loop_start
 
-	cmpb $']', %r12b
+	cmp r12b, ']'
 	je loop_end
 
-	cmpb $0, %r12b
-	je EXIT_SUCCESS
+	cmp r12b, 0
+	je exit
 
 	NEXT
-
 right:
 	call combine
-	1:
-		inc %rdx # increment tape by one
-		loop 1b
+	add rdx, rcx		; increment tape by rcx
 	NEXT
 
 left:
 	call combine
-	1:
-		dec %rdx # decrement tape by one
-		loop 1b
+	sub rdx, rcx		; decrement tape by rcx
 	NEXT
 
 increment:
-	call combine # number to increment in %cl
-	movb (%rdx), %bl # current cell value in %dl
-	addb %cl, %bl
-	movb %bl, (%rdx) # value back to the current cell
+	call combine
+	mov rbx, [rdx]		; save current cell value
+	add rbx, rcx
+	and rbx, 0xff		; rbx should warp around modulo 255
+	mov [rdx], bl		; move result back
 	NEXT
 
 decrement:
-	call combine # number to decrement in %cl
-	movb (%rdx), %bl # current cell value in %dl
-	subb %cl, %bl
-	movb %bl, (%rdx) # value back to the current cell
+	call combine
+	mov rbx, [rdx]		; save current cell value
+	sub rbx, rcx
+	and rbx, 0xff		; rbx should warp around modulo 255
+	mov [rdx], bl		; move result back
 	NEXT
 
 input:
-	movq %rdx, %r14 # move current tape pointer in %r14
-	movq %rsi, %r15 # move current program pointer in %r15
+	mov r14, rdx		; save tape pointer
+	mov r15, rsi		; save instruction buffer
 
-	mov $SYS_READ, %rax
-	mov $0x00, %rdi	# file discriptor 0x00 for stdin
-	lea tmp(%rip), %rsi # pointer to tmp buffer save one byte
-	mov $0x01, %rdx	 # size of tmp buffer 1 byte
-	syscall
+	sub rsp, 8		; allocate 8 bytes
 
-	check_syscall_error
+	sys_read rsp, 1, 0	; Read one byte, save on top of the stack
 
-	movq %r14, %rdx # move tape pointer back to %rdx
+	mov rdx, r14		; save tape pointer
 
-	movb (%rsi), %r13b # save read byte in tmp buffer to %r13b
-	movb %r13b, (%rdx) # save read byte in %r13b to current cell
+	mov [rdx], rbx		; save read byte
 
-	movq %r15, %rsi # move program pointer back to %rsi
+	mov rsi, r15		; save instruction buffer
+	add rsp, 8		; clean 8 bytes from the stack
 	NEXT
 
-output: # .
-	movq %rdx, %r14 # move current data pointer in %r14
-	movq %rsi, %r15 # move current instruction pointer in %r15
+output:
+	mov r14, rdx		; save tape pointer
+	mov r15, rsi		; save instruction buffer
 
-	movb (%rdx), %al # move current byte %rdx points to, to %r13b
-	lea tmp(%rip), %rcx # pointer to tmp buffer
-	movb %al, (%rcx) # move byte saved in %r13b to tmp
+	mov rbx, rdx		; save current instruction address
 
-	mov $SYS_WRITE, %rax
-	mov $0x01, %rdi	# file discriptor 0x00 for stdout
-	mov %rcx, %rsi
-	mov $0x01, %rdx	 # size of tmp buffer 0x01 byte
-	syscall
+	sys_write rbx, 1
 
-	check_syscall_error
-
-	movq %r14, %rdx # move data pointer back to %rdx
-	movq %r15, %rsi # move instruction pointer back to %rsi
+	mov rdx, r14		; save tape pointer
+	mov rsi, r15		; save instruction buffer
 	NEXT
 
 loop_start:
-	cmpb $0, (%rdx) # if current data pointer is zero skip loop
+	cmp byte [rdx], 0
 	jz .skip_loop
 
-	push %rsi # push return address on the stack
+	push rsi		; push return address on the stack
 	NEXT
 
-	.skip_loop:
-		mov $1, %r13
-		jmp 1f
-	1:
-		inc %rsi # get next instruction
+.skip_loop:
+	mov r13, 1
+.loop:
+	inc rsi			; get next instruction
 
-		cmpb $'[', (%rsi)
-		je .inc_r13
+	cmp byte [rsi], '['
+	je .inc_r13
 
-		cmpb $']', (%rsi)
-		je .dec_r13
+	cmp byte [rsi], ']'
+	je .dec_r13
 
-		jmp 1b
+	jmp .loop
+.inc_r13:
+	inc r13
+	jmp .loop
 
-		.inc_r13:
-			inc %r13
-			jmp 1b
-		.dec_r13:
-			dec %r13
-			jnz 1b # if %r13 not zero we are still in a loop
-			NEXT
+.dec_r13:
+	dec r13
+
+	cmp r13, 0
+	jnz .loop
+
+	NEXT
 
 loop_end:
-	cmpb $0, (%rdx) # if data pointer zero finish loop
+	cmp byte [rdx], 0	; if data pointer zero finish loop
 	jz .loop_finished
 
-	movq (%rsp), %rsi # return back to [
-
+	mov rsi, [rsp]		; return back to [
 	NEXT
 
-	.loop_finished:
-		pop %r13 # pop return address
-		NEXT
+.loop_finished:
+	pop r13			;  pop return address
+	NEXT
 
 combine:
-	xor %rcx, %rcx
-	movb (%rsi), %r15b # save current instruction
+	xor rcx, rcx
+	mov r15b, [rsi]		; copy of current instruction
 
-	.loop:
-		movb (%rsi), %r14b # save current instruction
+.loop:
+	mov r14b, [rsi]		; save current instruction
 
-		cmpb %r15b, %r14b # if %r15b not equal %r14b
-		jne .return
+	cmp r14b, r15b
+	jne .return
 
-		inc %cl # %cl as counter
-		inc %rsi # get next instruction
+	inc rcx
+	inc rsi
 
 	jmp .loop
 
-	.return:
-		dec %rsi # move one instruction back
-		ret
+.return:
+	dec rsi			; move one instruction back
+	ret
 
-EXIT_SUCCESS:
-	EXIT 0
+exit:
+	sys_exit 0
 
-EXIT_FAILURE:
-	EXIT 1
+section .data
+	TAPE_SIZE equ 32000
+section .bss
