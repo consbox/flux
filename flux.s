@@ -255,7 +255,7 @@ loop_start:
 	NEXT
 
 	.skip_loop:
-		mov $0, %r13
+		mov $1, %r13
 		jmp 1f
 	1:
 		inc %rsi # get next instruction
