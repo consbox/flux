@@ -168,17 +168,17 @@ left:
 
 increment:
 	call combine
-	mov rbx, [rdx]		; save current cell value
+	movzx rbx, byte [rdx]   ; save current cell value
 	add rbx, rcx
-	and rbx, 0xff		; rbx should warp around modulo 255
+	and rbx, 0xFF		; rbx should warp around modulo 256
 	mov [rdx], bl		; move result back
 	NEXT
 
 decrement:
 	call combine
-	mov rbx, [rdx]		; save current cell value
+	movzx rbx, byte [rdx]   ; save current cell value
 	sub rbx, rcx
-	and rbx, 0xff		; rbx should warp around modulo 255
+	and rbx, 0xFF		; rbx should warp around modulo 256
 	mov [rdx], bl		; move result back
 	NEXT
 
