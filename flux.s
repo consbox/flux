@@ -187,14 +187,19 @@ input:
 	mov r15, rsi		; save instruction buffer
 
 	sub rsp, 8		; allocate 8 bytes
+	mov byte [rsp], 0       ; default to 0 for EOF
 
 	sys_read rsp, 1, 0	; Read one byte, save on top of the stack
 
-	mov rdx, r14		; save tape pointer
+	test rax, rax
+	js exit_error
 
-	mov [rdx], rbx		; save read byte
+	mov al, [rsp]		; save the byte that was read
+	mov rdx, r14		; restore tape pointer
 
-	mov rsi, r15		; save instruction buffer
+	mov [rdx], al		; store read byte in cell
+
+	mov rsi, r15		; restore instruction buffer
 	add rsp, 8		; clean 8 bytes from the stack
 	NEXT
 
