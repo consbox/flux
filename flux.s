@@ -35,12 +35,18 @@ read_file:
 	mov rdx, 0		; mode
 	syscall
 
+	test rax, rax
+	js exit_error
+
 	mov r15, rax		; save file descriptor returned by sys_open
 
 	xor rbx, rbx		; rbx counter for number of instructions
 	sub rsp, 8              ; allocate 8 bytes
 count_instructions:
 	sys_read rsp, 1, r15	; read one byte from file descriptor
+
+	test rax, rax
+	js exit_error
 
 	mov r12b, [rsp]
 
@@ -71,7 +77,13 @@ count_instructions:
 	jmp count_instructions
 
 allocate_instruction_buffer:
+	test rbx, rbx		; nothing to run if no instructions
+	jz exit
+
 	sys_mmap rbx            ; Allocate instruction buffer
+	test rax, rax
+	js exit_error
+
 	mov r14, rax		; save instruction buffer
 
 	mov rax, 8		; sys_lseek
@@ -82,6 +94,9 @@ allocate_instruction_buffer:
 
 read_instruction:
 	sys_read rsp, 1, r15	; read one byte from file descriptor
+
+	test rax, rax
+	js exit_error
 
 	mov r12b, [rsp]
 
@@ -121,6 +136,9 @@ close_file:
 
 allocate_tape:
 	sys_mmap TAPE_SIZE
+	test rax, rax
+	js exit_error
+
 	mov rdx, rax            ; pointer to tape
 	sub r14, rbx		; substract size of instruction buffer
 	mov rsi, r14		; pointer to instruction buffer
@@ -211,6 +229,9 @@ output:
 
 	sys_write rbx, 1
 
+	test rax, rax
+	js exit_error
+
 	mov rdx, r14		; save tape pointer
 	mov rsi, r15		; save instruction buffer
 	NEXT
@@ -275,6 +296,9 @@ combine:
 .return:
 	dec rsi			; move one instruction back
 	ret
+
+exit_error:
+	sys_exit 1
 
 exit:
 	sys_exit 0
